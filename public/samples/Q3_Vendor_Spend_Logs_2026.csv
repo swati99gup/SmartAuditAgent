@@ -1,0 +1,7 @@
+vendor_name,invoice_id,quarter,billing_date,item_description,billed_units,billed_rate,total_amount
+Acme Cloud Corp,INV-8821,Q3,2026-07-05,Cloud Compute Node Hours,150,65.00,9750.00
+Acme Cloud Corp,INV-8845,Q3,2026-08-12,Cloud Compute Node Hours,200,65.00,13000.00
+Acme Cloud Corp,INV-8890,Q3,2026-09-20,Cloud Compute Node Hours,150,65.00,9750.00
+Apex Logistics,INV-4011,Q3,2026-07-15,Freight Express Container Shipping,80,145.00,11600.00
+Apex Logistics,INV-4099,Q3,2026-08-28,Freight Express Container Shipping,120,145.00,17400.00
+Global Tech Solutions,INV-9901,Q3,2026-08-01,Database Managed Service,50,200.00,10000.00

@@ -1,0 +1,40 @@
+================================================================================
+MASTER SERVICES AGREEMENT & RATE SCHEDULE (MSA-2026-ACME)
+BETWEEN GLOBAL ENTERPRISE INC. AND ACME CLOUD CORP
+================================================================================
+
+1. PARTIES & SCOPE
+This Master Services Agreement ("Agreement") is effective as of January 1, 2026, 
+by and between Global Enterprise Inc. ("Client") and Acme Cloud Corp ("Vendor").
+
+2. SERVICES PROVIDED
+Vendor agrees to provide high-performance cloud infrastructure, managed server 
+nodes, container orchestration, and multi-region database storage services.
+
+3. TERM & TERMINATION
+This Agreement remains active through December 31, 2026. Either party may terminate 
+with 30 days prior written notice.
+
+4. RATE CARD & PRICING TERMS (SCHEDULE A)
+4.1 Enterprise Cloud Compute Node Services:
+    Vendor agrees to supply cloud compute nodes at a fixed, binding rate of:
+    --> AGREED UNIT RATE: $50.00 per unit / hour.
+    No surcharge or inflation markup shall apply for fiscal year 2026 without 
+    prior written amendment signed by Client Procurement Officer.
+
+4.2 Multi-Region Object Storage:
+    --> AGREED UNIT RATE: $0.10 per GB / month.
+
+4.3 Dedicated Support Engineers:
+    --> AGREED UNIT RATE: $150.00 per engineer / hour.
+
+5. INVOICING & PAYMENT TERMS
+Invoices shall be rendered monthly in arrears. Client shall remit payment within 
+45 days of receipt of a valid itemized invoice.
+
+6. COMPLIANCE & FINANCIAL AUDIT RIGHTS
+Client retains full rights under Clause 6.1 to audit all billing records, spend logs, 
+unit rates, and invoice line items. In the event of an overcharge, Vendor shall refund 
+100% of the overbilled difference plus a 5% administrative credit within 15 business days.
+
+================================================================================

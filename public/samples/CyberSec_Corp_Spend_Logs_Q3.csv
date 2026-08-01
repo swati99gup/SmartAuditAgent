@@ -1,0 +1,3 @@
+vendor_name,invoice_id,quarter,billing_date,item_description,billed_units,billed_rate,total_amount
+CyberSec Corp,INV-701,Q3,2026-07-10,SOC Analyst Monitoring,100,125.00,12500.00
+CyberSec Corp,INV-744,Q3,2026-08-18,SOC Analyst Monitoring,150,125.00,18750.00

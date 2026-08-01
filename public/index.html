@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Audit Agent | Vendor Contract & Spend Compliance</title>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+  
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- Google Identity Services SDK -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- AUTH PORTAL OVERLAY MODAL (Shown when unauthenticated) -->
+  <div id="authPortalOverlay" class="auth-overlay active">
+    <div class="auth-modal">
+      <div class="auth-header">
+        <div class="brand-icon">
+          <i class="fa-solid fa-shield-virus"></i>
+        </div>
+        <h2>Smart Audit Agent</h2>
+        <p>Enterprise Vendor Compliance Platform</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="tabAuthLogin" class="auth-tab-btn active">Log In</button>
+        <button id="tabAuthSignup" class="auth-tab-btn">Sign Up</button>
+      </div>
+
+      <!-- Google Sign-In Section -->
+      <div class="google-auth-container">
+        <button id="btnSimulatedGoogleAuth" class="btn btn-google">
+          <i class="fa-brands fa-google"></i> Continue with Google Sign-In
+        </button>
+      </div>
+
+      <div class="auth-divider">
+        <span>OR WITH EMAIL</span>
+      </div>
+
+      <!-- LOGIN FORM -->
+      <form id="loginForm" class="auth-form active">
+        <div class="form-group">
+          <label><i class="fa-solid fa-envelope"></i> Email Address</label>
+          <input type="email" id="loginEmail" placeholder="e.g. auditor@enterprise.com" required>
+        </div>
+        <div class="form-group">
+          <label><i class="fa-solid fa-lock"></i> Password</label>
+          <input type="password" id="loginPassword" placeholder="••••••••" required>
+        </div>
+        <div id="loginError" class="auth-error-msg"></div>
+        <button type="submit" class="btn btn-primary btn-block">
+          <i class="fa-solid fa-right-to-bracket"></i> Log In to Platform
+        </button>
+      </form>
+
+      <!-- SIGNUP FORM -->
+      <form id="signupForm" class="auth-form">
+        <div class="form-group">
+          <label><i class="fa-solid fa-user"></i> Full Name</label>
+          <input type="text" id="signupName" placeholder="e.g. Alex Morgan" required>
+        </div>
+        <div class="form-group">
+          <label><i class="fa-solid fa-envelope"></i> Email Address</label>
+          <input type="email" id="signupEmail" placeholder="e.g. alex@enterprise.com" required>
+        </div>
+        <div class="form-group">
+          <label><i class="fa-solid fa-lock"></i> Password</label>
+          <input type="password" id="signupPassword" placeholder="Minimum 6 characters" required>
+        </div>
+        <div id="signupError" class="auth-error-msg"></div>
+        <button type="submit" class="btn btn-primary btn-block">
+          <i class="fa-solid fa-user-plus"></i> Create Enterprise Account
+        </button>
+      </form>
+
+    </div>
+  </div>
+
+  <!-- MAIN APP CONTAINER (Unlocked when authenticated) -->
+  <div class="app-container">
+    <!-- Header / Navbar -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">
+          <i class="fa-solid fa-shield-virus"></i>
+        </div>
+        <div class="brand-text">
+          <h1>Smart Audit Agent</h1>
+          <p>LangChain JS Vendor Contract & Spend Compliance Platform</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <!-- User Profile Pill (Visible when logged in) -->
+        <div id="userProfilePill" class="user-profile-pill">
+          <img id="userAvatarImg" src="https://api.dicebear.com/7.x/avataaars/svg?seed=SeniorAuditLead" alt="Avatar" class="user-avatar">
+          <div class="user-info">
+            <span id="userNameText" class="user-name">Auditor</span>
+            <span id="userEmailText" class="user-email"></span>
+          </div>
+          <button id="btnLogout" class="btn-logout" title="Log Out">
+            <i class="fa-solid fa-right-from-bracket"></i>
+          </button>
+        </div>
+
+        <button id="btnSeedData" class="btn btn-secondary">
+          <i class="fa-solid fa-database"></i> Load Sample Data
+        </button>
+        <span class="db-status-badge">
+          <span class="pulse-dot"></span> Protected Session
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Grid Dashboard -->
+    <main class="dashboard-grid">
+
+      <!-- Left Column: Data Ingestion Hub -->
+      <section class="panel ingestion-panel">
+        <div class="panel-header">
+          <h2><i class="fa-solid fa-file-arrow-up"></i> Data Ingestion Hub</h2>
+          <span class="badge">Express Handlers</span>
+        </div>
+
+        <!-- Download Sample Files Row -->
+        <div class="sample-download-bar">
+          <span class="sample-title"><i class="fa-solid fa-download"></i> Sample Test Files:</span>
+          <a href="/samples/Acme_Cloud_Corp_MSA_Q3.txt" download class="sample-link"><i class="fa-solid fa-file-lines"></i> Contract Text</a>
+          <a href="/samples/Q3_Vendor_Spend_Logs_2026.csv" download class="sample-link"><i class="fa-solid fa-file-csv"></i> Q3 Spend CSV</a>
+          <a href="/samples/CyberSec_Corp_Spend_Logs_Q3.csv" download class="sample-link"><i class="fa-solid fa-file-csv"></i> CyberSec CSV</a>
+        </div>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="contract-tab">
+            <i class="fa-solid fa-file-pdf"></i> Vendor Contract (PDF/Text)
+          </button>
+          <button class="tab-btn" data-tab="spend-tab">
+            <i class="fa-solid fa-file-csv"></i> Spend Logs (CSV)
+          </button>
+        </div>
+
+        <!-- Tab 1: Contract Upload -->
+        <div id="contract-tab" class="tab-content active">
+          <div class="dropzone" id="contractDropzone">
+            <i class="fa-solid fa-cloud-arrow-up drop-icon"></i>
+            <h3>Upload Vendor Contract</h3>
+            <p>Drag & drop vendor contract PDF / Text or click to browse</p>
+            <input type="file" id="contractFileInput" accept=".pdf,.txt" hidden>
+            <button class="btn btn-outline" onclick="document.getElementById('contractFileInput').click()">
+              Browse Contract File
+            </button>
+          </div>
+
+          <div class="data-preview-box">
+            <div class="box-title">
+              <span><i class="fa-solid fa-layer-group"></i> Active Vector DB Contracts</span>
+              <span id="contractCountBadge" class="count-badge">2 Contracts</span>
+            </div>
+            <div id="contractsList" class="contracts-list">
+              <!-- Loaded contracts rendered here -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Spend CSV Upload -->
+        <div id="spend-tab" class="tab-content">
+          <div class="dropzone" id="spendDropzone">
+            <i class="fa-solid fa-table-list drop-icon"></i>
+            <h3>Upload Spend Logs (CSV)</h3>
+            <p>Drag & drop invoices CSV file or click to browse</p>
+            <input type="file" id="spendFileInput" accept=".csv" hidden>
+            <button class="btn btn-outline" onclick="document.getElementById('spendFileInput').click()">
+              Browse CSV
+            </button>
+          </div>
+
+          <div class="data-preview-box">
+            <div class="box-title">
+              <span><i class="fa-solid fa-database"></i> SQLite Spend Database</span>
+              <span id="spendCountBadge" class="count-badge">6 Records</span>
+            </div>
+            <div class="table-scroll">
+              <table class="mini-table" id="spendTable">
+                <thead>
+                  <tr>
+                    <th>Vendor</th>
+                    <th>Quarter</th>
+                    <th>Item</th>
+                    <th>Units</th>
+                    <th>Billed Rate</th>
+                  </tr>
+                </thead>
+                <tbody id="spendTableBody">
+                  <!-- Spend rows rendered here -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Smart Audit Agent Console -->
+      <section class="panel agent-panel">
+        <div class="panel-header">
+          <h2><i class="fa-solid fa-brain"></i> LangChain Smart Audit Agent</h2>
+          <span class="badge badge-purple">Autonomous Agent</span>
+        </div>
+
+        <!-- Audit Question Input Bar -->
+        <div class="query-container">
+          <div class="query-input-wrapper">
+            <i class="fa-solid fa-magnifying-glass query-icon"></i>
+            <input 
+              type="text" 
+              id="auditQueryInput" 
+              placeholder="e.g. Did Vendor Acme Cloud Corp overcharge us in Q3 based on our agreed contract terms?" 
+              value="Did Vendor Acme Cloud Corp overcharge us in Q3 based on our agreed contract terms?"
+            />
+            <button id="btnRunAudit" class="btn btn-primary">
+              <i class="fa-solid fa-bolt"></i> Run Audit Agent
+            </button>
+          </div>
+
+          <!-- Suggested Prompts -->
+          <div class="suggested-chips">
+            <span class="chip-label">Quick Prompts:</span>
+            <button class="chip" onclick="setQuery('Did Vendor Acme Cloud Corp overcharge us in Q3 based on our agreed contract terms?')">
+              Acme Cloud Q3 Audit
+            </button>
+            <button class="chip" onclick="setQuery('Did Apex Logistics overcharge us in Q3 freight shipping?')">
+              Apex Logistics Freight Audit
+            </button>
+            <button class="chip" onclick="setQuery('Audit Global Tech Solutions spend logs for Q3 compliance')">
+              Global Tech Compliance Check
+            </button>
+          </div>
+        </div>
+
+        <!-- Audit Pipeline Execution Flow Visualization -->
+        <div class="pipeline-flow" id="pipelineFlow">
+          
+          <!-- Step A Card -->
+          <div class="flow-step" id="stepACard">
+            <div class="step-badge step-a">
+              <span class="step-num">Step A</span>
+              <span class="step-title"><i class="fa-solid fa-vector-square"></i> Vector DB Search</span>
+            </div>
+            <div class="step-content">
+              <div class="metric-row">
+                <span class="metric-label">Retrieved Agreed Contract Rate:</span>
+                <span class="metric-val text-green" id="agreedRateVal">Waiting...</span>
+              </div>
+              <div class="code-box" id="vectorClauseText">
+                Queries PDF embeddings in Vector DB for rate card clauses.
+              </div>
+            </div>
+          </div>
+
+          <div class="flow-connector"><i class="fa-solid fa-arrow-down"></i></div>
+
+          <!-- Step B Card -->
+          <div class="flow-step" id="stepBCard">
+            <div class="step-badge step-b">
+              <span class="step-num">Step B</span>
+              <span class="step-title"><i class="fa-solid fa-database"></i> SQL Spend Query</span>
+            </div>
+            <div class="step-content">
+              <div class="metric-row">
+                <span class="metric-label">Actual Billed Unit Rate (Q3):</span>
+                <span class="metric-val text-yellow" id="billedRateVal">Waiting...</span>
+              </div>
+              <div class="code-box" id="sqlQueryText">
+                Executes SQL query over SQLite spend database.
+              </div>
+            </div>
+          </div>
+
+          <div class="flow-connector"><i class="fa-solid fa-arrow-down"></i></div>
+
+          <!-- Step C Card -->
+          <div class="flow-step" id="stepCCard">
+            <div class="step-badge step-c">
+              <span class="step-num">Step C</span>
+              <span class="step-title"><i class="fa-solid fa-robot"></i> LLM Cross-Check & Overcharge Math</span>
+            </div>
+            <div class="step-content">
+              <div class="discrepancy-banner" id="discrepancyBanner">
+                <div class="discrepancy-item">
+                  <span class="d-label">Overcharge Rate Variance</span>
+                  <span class="d-val text-danger" id="varianceVal">+$0.00</span>
+                </div>
+                <div class="discrepancy-item">
+                  <span class="d-label">Total Billed Volume</span>
+                  <span class="d-val" id="volumeVal">0 units</span>
+                </div>
+                <div class="discrepancy-item">
+                  <span class="d-label">Total Financial Impact</span>
+                  <span class="d-val text-danger-lg" id="financialImpactVal">$0.00</span>
+                </div>
+              </div>
+              <div class="markdown-output" id="llmSummaryOutput">
+                Run the agent to inspect LLM cross-check & overcharge findings.
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Section: MongoDB Compliance Log History -->
+    <section class="panel compliance-panel">
+      <div class="panel-header">
+        <h2><i class="fa-solid fa-clipboard-check"></i> MongoDB Compliance Audit Log</h2>
+        <span class="badge badge-mongo"><i class="fa-brands fa-envira"></i> MongoDB Collection</span>
+      </div>
+
+      <div class="table-scroll">
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>Audit ID</th>
+              <th>Timestamp</th>
+              <th>Vendor Name</th>
+              <th>Quarter</th>
+              <th>Agreed Rate</th>
+              <th>Billed Rate</th>
+              <th>Financial Impact</th>
+              <th>Risk Score</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="complianceLogBody">
+            <!-- Mongo log entries rendered here -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

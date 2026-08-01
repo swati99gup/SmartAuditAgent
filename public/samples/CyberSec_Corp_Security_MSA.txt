@@ -1,0 +1,15 @@
+================================================================================
+MASTER SERVICES AGREEMENT & RATE SCHEDULE (MSA-2026-CYBERSEC)
+BETWEEN GLOBAL ENTERPRISE INC. AND CYBERSEC CORP
+================================================================================
+
+1. PRICING SCHEDULE (EXHIBIT A)
+CyberSec Corp ("Vendor") agrees to provide 24/7 Security Operations Center (SOC) 
+monitoring, threat detection, and incident response services at the following agreed rate:
+
+1.1 SOC Analyst Monitoring:
+    --> AGREED UNIT RATE: $100.00 per analyst hour.
+
+2. OVERCHARGE & CREDIT CLAUSE
+Invoices billed exceeding agreed rate schedule shall be subject to immediate audit adjustment.
+================================================================================
