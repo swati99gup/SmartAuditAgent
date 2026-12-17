@@ -4,10 +4,11 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const csvParser = require('csv-parser');
+const { OAuth2Client } = require('google-auth-library');
 require('dotenv').config();
 
 const { initDatabase, insertSpendLogs, getAllSpendLogs } = require('./services/sqlDatabase');
-const { ingestPdfBuffer, ingestRawText, getContractMetadataList } = require('./services/vectorStore');
+const { initVectorStore, ingestPdfBuffer, ingestRawText, getContractMetadataList } = require('./services/vectorStore');
 const {
   initMongo,
   getComplianceLogs,
@@ -44,8 +45,10 @@ app.use(express.static(path.join(__dirname, 'public')));
 // CONFIG & PUBLIC ENDPOINTS
 // ------------------------------------------------------------------
 app.get('/api/config', (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const isConfigured = clientId && !clientId.includes('your_google_client_id_here');
   res.json({
-    googleClientId: process.env.GOOGLE_CLIENT_ID || 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com'
+    googleClientId: isConfigured ? clientId : ''
   });
 });
 
@@ -104,51 +107,52 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.post('/api/auth/google', async (req, res) => {
   try {
-    const { credential, email, name, avatarUrl, googleId } = req.body;
+    const { credential } = req.body;
+    const googleClientId = process.env.GOOGLE_CLIENT_ID;
 
-    let userEmail = email;
-    let userName = name;
-    let userAvatar = avatarUrl;
-    let gId = googleId;
-
-    if (credential) {
-      try {
-        const parts = credential.split('.');
-        if (parts.length === 3) {
-          const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
-          userEmail = payload.email;
-          userName = payload.name;
-          userAvatar = payload.picture;
-          gId = payload.sub;
-        }
-      } catch (e) {
-        console.warn('Failed to parse Google ID token, using raw body credentials:', e.message);
-      }
+    if (!googleClientId || googleClientId.includes('your_google_client_id_here')) {
+      return res.status(500).json({ error: 'GOOGLE_CLIENT_ID is not configured on the server.' });
     }
 
-    if (!userEmail) {
-      return res.status(400).json({ error: 'Invalid Google Sign-In response. Email missing.' });
+    if (!credential) {
+      return res.status(400).json({ error: 'Missing Google ID token credential.' });
+    }
+
+    const oauthClient = new OAuth2Client(googleClientId);
+    const ticket = await oauthClient.verifyIdToken({
+      idToken: credential,
+      audience: googleClientId
+    });
+    const payload = ticket.getPayload();
+
+    if (!payload || !payload.email || !payload.email_verified) {
+      return res.status(401).json({ error: 'Google account email is missing or not verified.' });
     }
 
     const authResult = await handleGoogleAuth({
-      googleId: gId || `g_${Date.now()}`,
-      email: userEmail,
-      name: userName || 'Google User',
-      avatarUrl: userAvatar
+      googleId: payload.sub,
+      email: payload.email,
+      name: payload.name || payload.email.split('@')[0],
+      avatarUrl: payload.picture
     });
 
     res.json({ success: true, ...authResult });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    console.error('Google OAuth verification failed:', err.message);
+    res.status(401).json({ error: 'Google ID token verification failed: ' + err.message });
   }
 });
 
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  const user = findUserById(req.user.id);
-  if (!user) {
-    return res.json({ success: true, user: req.user });
+app.get('/api/auth/me', requireAuth, async (req, res) => {
+  try {
+    const user = await findUserById(req.user.id);
+    if (!user) {
+      return res.json({ success: true, user: req.user });
+    }
+    res.json({ success: true, user: sanitizeUser(user) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
-  res.json({ success: true, user: sanitizeUser(user) });
 });
 
 app.get('/api/users', async (req, res) => {
@@ -279,8 +283,13 @@ app.get('/api/compliance/logs', async (req, res) => {
   }
 });
 
-app.get('/api/contracts', (req, res) => {
-  res.json({ success: true, contracts: getContractMetadataList() });
+app.get('/api/contracts', async (req, res) => {
+  try {
+    const contracts = await getContractMetadataList();
+    res.json({ success: true, contracts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.get('/api/spend-logs', async (req, res) => {
@@ -305,9 +314,11 @@ async function startServer() {
   await initDatabase();
   await initMongo();
   await initUserStore();
+  await initVectorStore();
 
   try {
-    await seedAllSampleData();
+    const autoSeedOverwrite = process.env.AUTO_SEED_ON_START === 'true';
+    await seedAllSampleData({ onlyIfEmpty: !autoSeedOverwrite });
   } catch (e) {
     console.error('Auto seed error:', e);
   }

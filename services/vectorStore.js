@@ -1,137 +1,296 @@
 const pdfParse = require('pdf-parse');
-const path = require('path');
-const fs = require('fs');
+const { Pinecone } = require('@pinecone-database/pinecone');
+const { saveContractMeta, getContractMetas, clearContractMetas } = require('./sqlDatabase');
 
-// In-memory Vector Database representation with cosine similarity search & chunk metadata
-class LocalVectorStore {
+const DEFAULT_INDEX_NAME = process.env.PINECONE_INDEX || 'vendor-contracts';
+const DEFAULT_NAMESPACE = process.env.PINECONE_NAMESPACE || 'contracts';
+const DENSE_MODEL = process.env.PINECONE_DENSE_MODEL || 'multilingual-e5-large';
+const SPARSE_MODEL = process.env.PINECONE_SPARSE_MODEL || 'pinecone-sparse-english-v0';
+const RERANK_MODEL = process.env.PINECONE_RERANK_MODEL || 'bge-reranker-v2-m3';
+const HYBRID_ALPHA = Math.min(1, Math.max(0, parseFloat(process.env.HYBRID_ALPHA || '0.7') || 0.7));
+const HYBRID_CANDIDATES = Math.max(5, parseInt(process.env.HYBRID_CANDIDATES || '12', 10) || 12);
+
+function sanitizeMetadata(meta = {}) {
+  const clean = {};
+  for (const [key, val] of Object.entries(meta)) {
+    if (val === null || val === undefined) continue;
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      clean[key] = val;
+    } else if (Array.isArray(val) && val.every(item => typeof item === 'string')) {
+      clean[key] = val;
+    } else {
+      clean[key] = String(val);
+    }
+  }
+  return clean;
+}
+
+class PineconeHybridVectorStore {
   constructor() {
-    this.documents = [];
-    this.contractsMeta = [];
+    this.pc = null;
+    this.index = null;
+    this.indexName = DEFAULT_INDEX_NAME;
+    this.namespace = DEFAULT_NAMESPACE;
+    this.initialized = false;
   }
 
-  clear() {
-    this.documents = [];
-    this.contractsMeta = [];
+  async init() {
+    const apiKey = process.env.PINECONE_API_KEY;
+    this.indexName = process.env.PINECONE_INDEX || DEFAULT_INDEX_NAME;
+    this.namespace = process.env.PINECONE_NAMESPACE || DEFAULT_NAMESPACE;
+
+    if (!apiKey || apiKey === 'your_pinecone_api_key_here') {
+      throw new Error('PINECONE_API_KEY is not configured. Set a real PINECONE_API_KEY and PINECONE_INDEX in .env.');
+    }
+
+    this.pc = new Pinecone({ apiKey });
+    this.index = this.pc.index({ name: this.indexName, namespace: this.namespace });
+
+    const description = await this.pc.indexes.describe(this.indexName);
+    if (description.metric && description.metric !== 'dotproduct') {
+      console.warn(
+        `⚠️  Pinecone index '${this.indexName}' uses metric '${description.metric}'. ` +
+        `Hybrid dense+sparse search requires metric 'dotproduct'.`
+      );
+    }
+    console.log(`Pinecone Hybrid Vector Store connected (index: '${this.indexName}', namespace: '${this.namespace}').`);
+    this.initialized = true;
+    return true;
   }
 
-  // Simple token frequency embedding generator for local semantic retrieval
-  generateEmbedding(text) {
-    const tokens = text.toLowerCase().replace(/[^\w\s$]/g, '').split(/\s+/).filter(Boolean);
-    const freq = {};
-    tokens.forEach(t => freq[t] = (freq[t] || 0) + 1);
-    return freq;
+  ensureReady() {
+    if (!this.pc || !this.index) {
+      const apiKey = process.env.PINECONE_API_KEY;
+      if (!apiKey || apiKey === 'your_pinecone_api_key_here') {
+        throw new Error('Pinecone is not configured. Please set PINECONE_API_KEY and PINECONE_INDEX in your .env file.');
+      }
+      this.indexName = process.env.PINECONE_INDEX || DEFAULT_INDEX_NAME;
+      this.namespace = process.env.PINECONE_NAMESPACE || DEFAULT_NAMESPACE;
+      this.pc = new Pinecone({ apiKey });
+      this.index = this.pc.index({ name: this.indexName, namespace: this.namespace });
+    }
   }
 
-  cosineSimilarity(vecA, vecB) {
-    let dot = 0;
-    let normA = 0;
-    let normB = 0;
+  chunkText(text) {
+    // Split on double newlines or numbered clause headers while preserving meaningful clause blocks
+    const rawBlocks = text
+      .split(/\n\s*\n|(?=\n\s*\d+\.\d+\s+)/)
+      .map(block => block.trim())
+      .filter(block => block.length > 20);
 
-    for (const key in vecA) {
-      const valA = vecA[key];
-      normA += valA * valA;
-      if (vecB[key]) {
-        dot += valA * vecB[key];
+    const blocks = rawBlocks.length > 0
+      ? rawBlocks
+      : text.split('\n').map(l => l.trim()).filter(l => l.length > 15);
+
+    const maxChars = 1200;
+    const chunks = [];
+
+    for (const block of blocks) {
+      if (block.length <= maxChars) {
+        chunks.push(block);
+      } else {
+        // Sub-chunk long clauses with 150-char overlap so rate details near boundaries aren't lost
+        let start = 0;
+        while (start < block.length) {
+          const end = Math.min(start + maxChars, block.length);
+          chunks.push(block.slice(start, end).trim());
+          if (end >= block.length) break;
+          start = Math.max(0, end - 150);
+        }
       }
     }
-    for (const key in vecB) {
-      normB += vecB[key] * vecB[key];
+
+    return chunks;
+  }
+
+  async embedHybrid(texts, inputType = 'passage') {
+    this.ensureReady();
+    const batchSize = 96;
+    const denseVectors = [];
+    const sparseVectors = [];
+
+    for (let i = 0; i < texts.length; i += batchSize) {
+      const slice = texts.slice(i, i + batchSize);
+      const [denseRes, sparseRes] = await Promise.all([
+        this.pc.inference.embed({
+          model: DENSE_MODEL,
+          inputs: slice,
+          parameters: { inputType, truncate: 'END' }
+        }),
+        this.pc.inference.embed({
+          model: SPARSE_MODEL,
+          inputs: slice,
+          parameters: { inputType, truncate: 'END' }
+        })
+      ]);
+
+      for (const item of denseRes.data) {
+        denseVectors.push(item.values || []);
+      }
+      for (const item of sparseRes.data) {
+        sparseVectors.push({
+          indices: item.sparseIndices || [],
+          values: item.sparseValues || []
+        });
+      }
     }
 
-    if (normA === 0 || normB === 0) return 0;
-    return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+    return { denseVectors, sparseVectors };
+  }
+
+  scaleHybridQuery(denseVec, sparseVec, alpha = HYBRID_ALPHA) {
+    const scaledDense = denseVec.map(v => v * alpha);
+    const scaledSparse = {
+      indices: sparseVec.indices,
+      values: sparseVec.values.map(v => v * (1 - alpha))
+    };
+    return { scaledDense, scaledSparse };
+  }
+
+  async clear() {
+    this.ensureReady();
+    try {
+      await this.index.deleteAll();
+    } catch (err) {
+      // Pinecone returns 404 when clearing an empty/non-existent namespace
+      if (!String(err.message || '').includes('404') && err.status !== 404) {
+        throw err;
+      }
+    }
+    await clearContractMetas();
   }
 
   async addDocumentChunks(filename, text, metadata = {}) {
-    // Extract sections & chunks (by clauses / paragraphs)
-    const paragraphs = text.split(/\n\s*\n/).filter(p => p.trim().length > 20);
-    
-    // Fallback if small PDF or clean table lines
-    const chunks = paragraphs.length > 0 ? paragraphs : text.split('\n').filter(l => l.trim().length > 15);
+    this.ensureReady();
+    const chunks = this.chunkText(text);
+    if (chunks.length === 0) {
+      throw new Error(`No extractable text chunks found in '${filename}'.`);
+    }
 
-    const contractId = `contract_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const newDocs = [];
+    const contractId = metadata.contractId || `contract_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const vendorName = metadata.vendorName || 'Unknown Vendor';
+    const ingestedAt = new Date().toISOString();
 
-    chunks.forEach((chunk, index) => {
-      const cleanChunk = chunk.trim();
-      const doc = {
-        id: `${contractId}_chunk_${index}`,
+    // Enrich text passed to embedding models with vendor/file context, while storing clean text in metadata
+    const contextualizedInputs = chunks.map(
+      chunk => `[Vendor: ${vendorName} | File: ${filename}]\n${chunk}`
+    );
+
+    const { denseVectors, sparseVectors } = await this.embedHybrid(contextualizedInputs, 'passage');
+
+    const records = chunks.map((cleanChunk, index) => {
+      const recordMeta = sanitizeMetadata({
+        ...metadata,
         contractId,
         filename,
-        text: cleanChunk,
-        vector: this.generateEmbedding(cleanChunk),
-        metadata: {
-          ...metadata,
-          chunkIndex: index,
-          filename,
-          ingestedAt: new Date().toISOString()
-        }
+        vendorName,
+        vendorNameNormalized: vendorName.toLowerCase(),
+        chunkIndex: index,
+        ingestedAt,
+        text: cleanChunk
+      });
+
+      const record = {
+        id: `${contractId}_chunk_${index}`,
+        values: denseVectors[index],
+        metadata: recordMeta
       };
-      this.documents.push(doc);
-      newDocs.push(doc);
+
+      if (sparseVectors[index] && sparseVectors[index].indices.length > 0) {
+        record.sparseValues = sparseVectors[index];
+      }
+
+      return record;
     });
 
-    this.contractsMeta.push({
+    const upsertBatchSize = 100;
+    for (let i = 0; i < records.length; i += upsertBatchSize) {
+      await this.index.upsert({ records: records.slice(i, i + upsertBatchSize) });
+    }
+
+    await saveContractMeta({
       contractId,
       filename,
-      vendorName: metadata.vendorName || 'Unknown Vendor',
+      vendorName,
       totalChunks: chunks.length,
-      uploadedAt: new Date().toISOString(),
-      rawText: text
+      uploadedAt: ingestedAt
     });
 
-    console.log(`Ingested contract '${filename}' into Vector DB (${chunks.length} chunks).`);
+    console.log(`Ingested contract '${filename}' into Pinecone Hybrid DB (${chunks.length} chunks).`);
     return { contractId, chunkCount: chunks.length };
   }
 
-  search(query, topK = 5, vendorFilter = null) {
-    const queryVec = this.generateEmbedding(query);
-    const queryLower = query.toLowerCase();
+  async search(query, topK = 5, vendorFilter = null) {
+    this.ensureReady();
+    const candidateK = Math.max(topK * 3, HYBRID_CANDIDATES);
 
-    // Key terms boosting (e.g. rate, unit, price, $, q3, vendor name)
-    const keyTerms = queryLower.split(/\s+/).filter(w => w.length > 2);
+    const { denseVectors, sparseVectors } = await this.embedHybrid([query], 'query');
+    const { scaledDense, scaledSparse } = this.scaleHybridQuery(denseVectors[0], sparseVectors[0]);
 
-    const scored = this.documents
-      .filter(doc => {
-        if (!vendorFilter) return true;
-        const vLower = vendorFilter.toLowerCase();
-        return doc.text.toLowerCase().includes(vLower) || 
-               (doc.metadata.vendorName && doc.metadata.vendorName.toLowerCase().includes(vLower)) ||
-               (doc.filename && doc.filename.toLowerCase().includes(vLower));
-      })
-      .map(doc => {
-        let similarity = this.cosineSimilarity(queryVec, doc.vector);
+    const queryOptions = {
+      vector: scaledDense,
+      topK: candidateK,
+      includeMetadata: true
+    };
 
-        // Keyword & Rate Card presence boosting
-        let bonus = 0;
-        const textLower = doc.text.toLowerCase();
-        
-        keyTerms.forEach(term => {
-          if (textLower.includes(term)) bonus += 0.15;
-        });
+    if (scaledSparse.indices.length > 0) {
+      queryOptions.sparseVector = scaledSparse;
+    }
 
-        // Extra boost if chunk contains price formats ($ or rate per unit)
-        if (/\$\d+(\.\d+)?/.test(textLower) || textLower.includes('per unit') || textLower.includes('rate') || textLower.includes('fee')) {
-          bonus += 0.25;
-        }
+    const queryResult = await this.index.query(queryOptions);
+    let matches = queryResult.matches || [];
 
-        return {
-          document: doc,
-          score: similarity + bonus
-        };
+    // Flexible vendor filtering across metadata and chunk text (handles partial vendor names safely)
+    if (vendorFilter) {
+      const vLower = vendorFilter.toLowerCase().trim();
+      const vendorMatched = matches.filter(m => {
+        const meta = m.metadata || {};
+        const text = String(meta.text || '').toLowerCase();
+        const vName = String(meta.vendorName || '').toLowerCase();
+        const fname = String(meta.filename || '').toLowerCase();
+        return text.includes(vLower) || vName.includes(vLower) || fname.includes(vLower);
       });
+      if (vendorMatched.length > 0) {
+        matches = vendorMatched;
+      }
+    }
 
-    scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, topK).map(item => ({
-      text: item.document.text,
-      score: item.score,
-      filename: item.document.filename,
-      metadata: item.document.metadata
+    if (matches.length === 0) {
+      return [];
+    }
+
+    const docsForRerank = matches.map((m, idx) => ({
+      id: m.id || String(idx),
+      text: String((m.metadata && m.metadata.text) || '')
     }));
+
+    const rerankResponse = await this.pc.inference.rerank({
+      model: RERANK_MODEL,
+      query,
+      documents: docsForRerank,
+      topN: Math.min(topK, docsForRerank.length),
+      returnDocuments: true,
+      parameters: { truncate: 'END' }
+    });
+
+    return (rerankResponse.data || []).map(item => {
+      const original = matches[item.index] || {};
+      const meta = original.metadata || {};
+      return {
+        text: String(meta.text || (item.document && item.document.text) || ''),
+        score: typeof item.score === 'number' ? item.score : (original.score || 0),
+        filename: String(meta.filename || 'unknown'),
+        metadata: meta
+      };
+    });
   }
 }
 
-const vectorStore = new LocalVectorStore();
+const vectorStore = new PineconeHybridVectorStore();
+
+async function initVectorStore() {
+  return await vectorStore.init();
+}
 
 async function ingestPdfBuffer(buffer, filename, metadata = {}) {
   try {
@@ -151,20 +310,21 @@ async function ingestRawText(filename, text, metadata = {}) {
   return await vectorStore.addDocumentChunks(filename, text, metadata);
 }
 
-function queryVectorStore(query, topK = 5, vendorFilter = null) {
-  return vectorStore.search(query, topK, vendorFilter);
+async function queryVectorStore(query, topK = 5, vendorFilter = null) {
+  return await vectorStore.search(query, topK, vendorFilter);
 }
 
-function getContractMetadataList() {
-  return vectorStore.contractsMeta;
+async function getContractMetadataList() {
+  return await getContractMetas();
 }
 
-function clearVectorStore() {
-  vectorStore.clear();
+async function clearVectorStore() {
+  await vectorStore.clear();
 }
 
 module.exports = {
   vectorStore,
+  initVectorStore,
   ingestPdfBuffer,
   ingestRawText,
   queryVectorStore,

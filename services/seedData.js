@@ -1,5 +1,5 @@
-const { ingestRawText, clearVectorStore } = require('./vectorStore');
-const { clearSpendLogs, insertSpendLogs } = require('./sqlDatabase');
+const { ingestRawText, clearVectorStore, getContractMetadataList } = require('./vectorStore');
+const { clearSpendLogs, insertSpendLogs, getSpendLogCount } = require('./sqlDatabase');
 const { clearComplianceLogs } = require('./mongoLogger');
 
 const SAMPLE_CONTRACT_ACME = `
@@ -80,29 +80,49 @@ const SAMPLE_SPEND_LOGS = [
   { vendor_name: "Global Tech Solutions", invoice_id: "INV-9901", quarter: "Q3", billing_date: "2026-08-01", item_description: "Database Managed Service", billed_units: 50, billed_rate: 200.00, total_amount: 10000.00 }
 ];
 
-async function seedAllSampleData() {
-  console.log('Seeding sample contracts into Vector DB...');
-  clearVectorStore();
+async function seedAllSampleData({ onlyIfEmpty = false } = {}) {
+  let contractsCount = 0;
+  let insertedCount = 0;
 
-  await ingestRawText('Acme_Cloud_Corp_MSA_Q3.pdf', SAMPLE_CONTRACT_ACME, {
-    vendorName: 'Acme Cloud Corp',
-    quarter: 'Q3',
-    contractId: 'MSA-2026-ACME'
-  });
+  const existingContracts = await getContractMetadataList();
+  const shouldSeedContracts = !onlyIfEmpty || existingContracts.length === 0;
 
-  await ingestRawText('Apex_Logistics_Contract.pdf', SAMPLE_CONTRACT_APEX, {
-    vendorName: 'Apex Logistics',
-    quarter: 'Q3',
-    contractId: 'LSA-2026-APEX'
-  });
+  if (shouldSeedContracts) {
+    console.log('Seeding sample contracts into Pinecone Hybrid Vector DB...');
+    await clearVectorStore();
 
-  console.log('Seeding spend logs into SQLite database...');
-  await clearSpendLogs();
-  const insertedCount = await insertSpendLogs(SAMPLE_SPEND_LOGS);
+    await ingestRawText('Acme_Cloud_Corp_MSA_Q3.pdf', SAMPLE_CONTRACT_ACME, {
+      vendorName: 'Acme Cloud Corp',
+      quarter: 'Q3',
+      contractId: 'MSA-2026-ACME'
+    });
 
-  console.log(`Successfully seeded ${insertedCount} spend log entries in SQLite DB and 2 PDF contracts in Vector DB.`);
+    await ingestRawText('Apex_Logistics_Contract.pdf', SAMPLE_CONTRACT_APEX, {
+      vendorName: 'Apex Logistics',
+      quarter: 'Q3',
+      contractId: 'LSA-2026-APEX'
+    });
+    contractsCount = 2;
+  } else {
+    contractsCount = existingContracts.length;
+    console.log(`Pinecone contracts already seeded (${contractsCount} contracts). Skipping overwrite.`);
+  }
+
+  const existingSpendCount = await getSpendLogCount();
+  const shouldSeedSpend = !onlyIfEmpty || existingSpendCount === 0;
+
+  if (shouldSeedSpend) {
+    console.log('Seeding spend logs into SQLite database...');
+    await clearSpendLogs();
+    insertedCount = await insertSpendLogs(SAMPLE_SPEND_LOGS);
+  } else {
+    insertedCount = existingSpendCount;
+    console.log(`SQLite spend_logs already seeded (${existingSpendCount} records). Skipping overwrite.`);
+  }
+
+  console.log(`Database ready: ${insertedCount} spend log entries in SQLite DB and ${contractsCount} contracts in Pinecone.`);
   return {
-    contractsCount: 2,
+    contractsCount,
     spendLogsCount: insertedCount
   };
 }

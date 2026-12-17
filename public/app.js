@@ -16,7 +16,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const signupEmail = document.getElementById('signupEmail');
   const signupPassword = document.getElementById('signupPassword');
   const signupError = document.getElementById('signupError');
-  const btnSimulatedGoogleAuth = document.getElementById('btnSimulatedGoogleAuth');
+  const googleSignInButton = document.getElementById('googleSignInButton');
+  const googleAuthError = document.getElementById('googleAuthError');
 
   // DOM Elements - Navbar & Profile
   const userProfilePill = document.getElementById('userProfilePill');
@@ -50,8 +51,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const contractsList = document.getElementById('contractsList');
   const spendTableBody = document.getElementById('spendTableBody');
 
-  // Initialize Auth Check
+  // Initialize Auth Check & Real Google OAuth Button
   checkExistingSession();
+  initGoogleSignIn();
 
   // -------------------------------------------------------------
   // AUTHENTICATION LOGIC
@@ -168,10 +170,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Google Sign-In Callback
+  // Google Sign-In Callback (receives signed Google ID token credential)
   window.handleGoogleSignInResponse = async function(response) {
-    if (!response || !response.credential) return;
+    if (!response || !response.credential) {
+      if (googleAuthError) googleAuthError.innerText = 'Google Sign-In did not return a credential.';
+      return;
+    }
 
+    if (googleAuthError) googleAuthError.innerText = '';
     try {
       const res = await fetch('/api/auth/google', {
         method: 'POST',
@@ -181,43 +187,53 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       if (data.success) {
         setLoggedInState(data.user, data.token);
-      } else {
-        alert('Google Sign-In error: ' + data.error);
+      } else if (googleAuthError) {
+        googleAuthError.innerText = data.error || 'Google Sign-In verification failed.';
       }
     } catch (err) {
       console.error('Google Auth Error:', err);
+      if (googleAuthError) googleAuthError.innerText = 'Network error during Google Sign-In.';
     }
   };
 
-  // Google Sign In Handler
-  btnSimulatedGoogleAuth.addEventListener('click', async () => {
-    const userGoogleEmail = prompt('Enter your Google Account email (e.g. swatigupta060605@gmail.com):', '');
-    if (!userGoogleEmail || !userGoogleEmail.trim()) return;
-
-    const emailClean = userGoogleEmail.trim();
-    const nameFromEmail = emailClean.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-
+  async function initGoogleSignIn() {
+    if (!googleSignInButton) return;
     try {
-      const res = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          googleId: `g_${Date.now()}`,
-          email: emailClean,
-          name: nameFromEmail,
-          avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(emailClean)}`
-        })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setLoggedInState(data.user, data.token);
-      } else {
-        alert('Google Sign-In Error: ' + data.error);
+      const res = await fetch('/api/config');
+      const cfg = await res.json();
+      const clientId = cfg.googleClientId;
+
+      if (!clientId) {
+        if (googleAuthError) googleAuthError.innerText = 'Google OAuth Client ID is not configured on the server.';
+        return;
       }
+
+      const renderGoogleButton = (attempts = 0) => {
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          window.google.accounts.id.initialize({
+            client_id: clientId,
+            callback: window.handleGoogleSignInResponse
+          });
+          window.google.accounts.id.renderButton(googleSignInButton, {
+            theme: 'outline',
+            size: 'large',
+            width: 340,
+            text: 'continue_with',
+            shape: 'rectangular'
+          });
+        } else if (attempts < 25) {
+          setTimeout(() => renderGoogleButton(attempts + 1), 200);
+        } else if (googleAuthError) {
+          googleAuthError.innerText = 'Could not load Google Sign-In SDK.';
+        }
+      };
+
+      renderGoogleButton();
     } catch (err) {
-      console.error('Google Sign-In error:', err);
+      console.error('Failed to initialize Google Sign-In:', err);
+      if (googleAuthError) googleAuthError.innerText = 'Failed to load Google OAuth configuration.';
     }
-  });
+  }
 
   // Logout Button
   btnLogout.addEventListener('click', () => {

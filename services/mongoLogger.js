@@ -1,9 +1,4 @@
 const mongoose = require('mongoose');
-const fs = require('fs');
-const path = require('path');
-
-const localLogsPath = path.join(__dirname, '..', 'data', 'mongo_compliance_logs.json');
-const localUserLoginsPath = path.join(__dirname, '..', 'data', 'mongo_user_logins.json');
 
 // 1. Audit Compliance Log Schema in MongoDB
 const AuditLogSchema = new mongoose.Schema({
@@ -30,6 +25,7 @@ const UserAccountSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   passwordHash: { type: String },
+  googleId: { type: String, default: '' },
   avatarUrl: { type: String },
   authProvider: { type: String, default: 'local' },
   createdAt: { type: Date, default: Date.now },
@@ -53,78 +49,86 @@ let UserAccountModel = null;
 let UserLoginHistoryModel = null;
 let isConnectedToMongo = false;
 
-let inMemoryLogs = [];
-let inMemoryUserLogins = [];
-
-function loadLocalData() {
-  try {
-    if (fs.existsSync(localLogsPath)) {
-      inMemoryLogs = JSON.parse(fs.readFileSync(localLogsPath, 'utf8'));
-    }
-    if (fs.existsSync(localUserLoginsPath)) {
-      inMemoryUserLogins = JSON.parse(fs.readFileSync(localUserLoginsPath, 'utf8'));
-    }
-  } catch (err) {
-    console.error('Error loading local Mongo fallback files:', err.message);
-  }
-}
-
-function saveLocalUserLogins() {
-  try {
-    const dataDir = path.dirname(localUserLoginsPath);
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    fs.writeFileSync(localUserLoginsPath, JSON.stringify(inMemoryUserLogins, null, 2), 'utf8');
-  } catch (err) {
-    console.error('Error saving local user logins file:', err.message);
+function ensureMongoConnected() {
+  if (!isConnectedToMongo || !AuditLogModel || !UserAccountModel || !UserLoginHistoryModel) {
+    throw new Error('MongoDB Atlas is not connected. Call initMongo() with a valid MONGODB_URI in .env.');
   }
 }
 
 async function initMongo() {
-  loadLocalData();
-  const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/vendor_compliance_db';
-
-  try {
-    await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 3000 });
-    AuditLogModel = mongoose.model('AuditComplianceLog', AuditLogSchema);
-    UserAccountModel = mongoose.model('UserAccount', UserAccountSchema);
-    UserLoginHistoryModel = mongoose.model('UserLoginHistory', UserLoginHistorySchema);
-    isConnectedToMongo = true;
-    console.log('Successfully connected to MongoDB Atlas at:', mongoUri);
-  } catch (err) {
-    console.log('MongoDB Atlas connection skipped/unavailable. Utilizing local JSON MongoDB compliance & user login store.');
-    isConnectedToMongo = false;
+  const mongoUri = process.env.MONGODB_URI;
+  if (!mongoUri || mongoUri.includes('<username>') || mongoUri.includes('<password>')) {
+    throw new Error('MONGODB_URI is not configured. Set a real MongoDB Atlas URI in .env.');
   }
+
+  await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000 });
+  AuditLogModel = mongoose.models.AuditComplianceLog || mongoose.model('AuditComplianceLog', AuditLogSchema);
+  UserAccountModel = mongoose.models.UserAccount || mongoose.model('UserAccount', UserAccountSchema);
+  UserLoginHistoryModel = mongoose.models.UserLoginHistory || mongoose.model('UserLoginHistory', UserLoginHistorySchema);
+  isConnectedToMongo = true;
+  console.log('Successfully connected to MongoDB Atlas.');
 }
 
-// Save or Update User Account directly in MongoDB
 async function saveUserAccountToMongo(user) {
-  if (isConnectedToMongo && UserAccountModel) {
-    try {
-      await UserAccountModel.updateOne(
-        { email: user.email.toLowerCase() },
-        {
-          $set: {
-            userId: user.id,
-            name: user.name,
-            email: user.email.toLowerCase(),
-            passwordHash: user.passwordHash || '',
-            avatarUrl: user.avatarUrl,
-            authProvider: user.authProvider || 'local',
-            lastLoginAt: new Date()
-          }
-        },
-        { upsert: true }
-      );
-      console.log(`Saved user account ${user.email} into MongoDB Atlas UserAccount collection.`);
-    } catch (err) {
-      console.error('Error saving user account to MongoDB Atlas:', err.message);
-    }
-  }
+  ensureMongoConnected();
+  await UserAccountModel.updateOne(
+    { email: user.email.toLowerCase() },
+    {
+      $set: {
+        userId: user.id,
+        name: user.name,
+        email: user.email.toLowerCase(),
+        passwordHash: user.passwordHash || '',
+        googleId: user.googleId || '',
+        avatarUrl: user.avatarUrl,
+        authProvider: user.authProvider || 'local',
+        lastLoginAt: new Date()
+      },
+      $setOnInsert: {
+        createdAt: user.createdAt ? new Date(user.createdAt) : new Date()
+      }
+    },
+    { upsert: true }
+  );
+  console.log(`Saved user account ${user.email} into MongoDB Atlas UserAccount collection.`);
+}
+
+async function findMongoUserByEmail(email) {
+  ensureMongoConnected();
+  if (!email) return null;
+  const doc = await UserAccountModel.findOne({ email: email.toLowerCase().trim() }).lean();
+  if (!doc) return null;
+  return {
+    id: doc.userId,
+    name: doc.name,
+    email: doc.email,
+    passwordHash: doc.passwordHash || '',
+    googleId: doc.googleId || '',
+    avatarUrl: doc.avatarUrl || '',
+    authProvider: doc.authProvider || 'local',
+    createdAt: doc.createdAt
+  };
+}
+
+async function findMongoUserById(userId) {
+  ensureMongoConnected();
+  if (!userId) return null;
+  const doc = await UserAccountModel.findOne({ userId }).lean();
+  if (!doc) return null;
+  return {
+    id: doc.userId,
+    name: doc.name,
+    email: doc.email,
+    passwordHash: doc.passwordHash || '',
+    googleId: doc.googleId || '',
+    avatarUrl: doc.avatarUrl || '',
+    authProvider: doc.authProvider || 'local',
+    createdAt: doc.createdAt
+  };
 }
 
 async function logAuditFinding(reportData) {
+  ensureMongoConnected();
   const auditEntry = {
     auditId: `AUDIT-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     timestamp: new Date(),
@@ -143,23 +147,14 @@ async function logAuditFinding(reportData) {
     sqlQueryExecuted: reportData.sqlQueryExecuted || ''
   };
 
-  if (isConnectedToMongo && AuditLogModel) {
-    try {
-      const doc = new AuditLogModel(auditEntry);
-      await doc.save();
-      console.log(`Audit finding saved to MongoDB Atlas (ID: ${auditEntry.auditId})`);
-      return auditEntry;
-    } catch (err) {
-      console.error('Error writing audit finding to MongoDB Atlas:', err.message);
-    }
-  }
-
-  inMemoryLogs.unshift(auditEntry);
+  const doc = new AuditLogModel(auditEntry);
+  await doc.save();
+  console.log(`Audit finding saved to MongoDB Atlas (ID: ${auditEntry.auditId})`);
   return auditEntry;
 }
 
-// Log User Login Event to MongoDB Atlas
 async function logUserLoginEvent(user, status = 'SUCCESS') {
+  ensureMongoConnected();
   const loginEntry = {
     loginId: `LOGIN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     userId: user.id,
@@ -170,60 +165,33 @@ async function logUserLoginEvent(user, status = 'SUCCESS') {
     status
   };
 
-  if (isConnectedToMongo && UserLoginHistoryModel) {
-    try {
-      const doc = new UserLoginHistoryModel(loginEntry);
-      await doc.save();
-      await saveUserAccountToMongo(user);
-      console.log(`User login event recorded in MongoDB Atlas for ${user.email}`);
-      return loginEntry;
-    } catch (err) {
-      console.error('Error saving user login event to MongoDB Atlas:', err.message);
-    }
-  }
-
-  inMemoryUserLogins.unshift(loginEntry);
-  saveLocalUserLogins();
-  console.log(`User login event recorded in local MongoDB logger for ${user.email}`);
+  const doc = new UserLoginHistoryModel(loginEntry);
+  await doc.save();
+  await saveUserAccountToMongo(user);
+  console.log(`User login event recorded in MongoDB Atlas for ${user.email}`);
   return loginEntry;
 }
 
 async function getComplianceLogs() {
-  if (isConnectedToMongo && AuditLogModel) {
-    try {
-      return await AuditLogModel.find().sort({ timestamp: -1 }).limit(50);
-    } catch (err) {
-      console.error('Error reading compliance logs from MongoDB Atlas:', err.message);
-    }
-  }
-  return inMemoryLogs;
+  ensureMongoConnected();
+  return await AuditLogModel.find().sort({ timestamp: -1 }).limit(50);
 }
 
 async function getUserLoginHistory() {
-  if (isConnectedToMongo && UserLoginHistoryModel) {
-    try {
-      return await UserLoginHistoryModel.find().sort({ loginTimestamp: -1 }).limit(100);
-    } catch (err) {
-      console.error('Error reading user login history from MongoDB Atlas:', err.message);
-    }
-  }
-  return inMemoryUserLogins;
+  ensureMongoConnected();
+  return await UserLoginHistoryModel.find().sort({ loginTimestamp: -1 }).limit(100);
 }
 
 async function getAllUserAccountsFromMongo() {
-  if (isConnectedToMongo && UserAccountModel) {
-    try {
-      return await UserAccountModel.find().sort({ createdAt: -1 });
-    } catch (err) {
-      console.error('Error reading user accounts from MongoDB Atlas:', err.message);
-    }
-  }
-  return [];
+  ensureMongoConnected();
+  return await UserAccountModel.find().sort({ createdAt: -1 });
 }
 
 module.exports = {
   initMongo,
   saveUserAccountToMongo,
+  findMongoUserByEmail,
+  findMongoUserById,
   logAuditFinding,
   logUserLoginEvent,
   getComplianceLogs,

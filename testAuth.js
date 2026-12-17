@@ -1,3 +1,5 @@
+require('dotenv').config();
+const { initMongo } = require('./services/mongoLogger');
 const { initUserStore, registerUser, loginUser, handleGoogleAuth, verifyToken } = require('./services/userStore');
 
 async function runAuthTests() {
@@ -5,8 +7,9 @@ async function runAuthTests() {
   console.log('RUNNING AUTHENTICATION & GOOGLE OAUTH SUITE');
   console.log('====================================================');
 
-  // 1. Initialize UserStore
-  console.log('\n[1/5] Initializing User Store...');
+  // 1. Initialize MongoDB Atlas & UserStore
+  console.log('\n[1/5] Connecting MongoDB Atlas & Initializing User Store...');
+  await initMongo();
   await initUserStore();
   console.log('✅ User Store initialized cleanly.');
 
@@ -64,6 +67,7 @@ async function runAuthTests() {
   console.log('\n====================================================');
   console.log('✅ ALL AUTHENTICATION TESTS PASSED SUCCESSFULLY!');
   console.log('====================================================');
+  process.exit(0);
 }
 
 runAuthTests().catch(err => {

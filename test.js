@@ -1,14 +1,26 @@
-const { initDatabase, clearSpendLogs, insertSpendLogs, getVendorQuarterSummary } = require('./services/sqlDatabase');
-const { ingestRawText, queryVectorStore, clearVectorStore } = require('./services/vectorStore');
+require('dotenv').config();
+const {
+  initDatabase,
+  clearSpendLogs,
+  insertSpendLogs,
+  getVendorQuarterSummary
+} = require('./services/sqlDatabase');
+const {
+  initVectorStore,
+  ingestRawText,
+  queryVectorStore,
+  clearVectorStore,
+  getContractMetadataList
+} = require('./services/vectorStore');
 const { initMongo, logAuditFinding, getComplianceLogs } = require('./services/mongoLogger');
 const { runSmartAuditAgent } = require('./services/auditAgent');
 
 async function runTests() {
   console.log('====================================================');
-  console.log('RUNNING END-TO-END SMART AUDIT AGENT SUITE');
+  console.log('RUNNING END-TO-END SMART AUDIT AGENT SUITE (STRICT API MODE)');
   console.log('====================================================');
 
-  // 1. Test SQLite Spend DB
+  // 1. Test Real SQLite Spend DB
   console.log('\n[1/5] Testing SQLite Database...');
   await initDatabase();
   await clearSpendLogs();
@@ -20,22 +32,38 @@ async function runTests() {
   console.log(`✅ SQLite spend DB working! Inserted ${inserted} records.`);
 
   const summary = await getVendorQuarterSummary('Acme Cloud Corp', 'Q3');
-  console.log(`✅ SQL Aggregation Result: Billed Rate = $${summary[0].avg_billed_rate}, Total Units = ${summary[0].total_units}`);
+  if (!summary.length || summary[0].avg_billed_rate !== 65 || summary[0].total_units !== 300) {
+    throw new Error(`Unexpected SQLite aggregation result: ${JSON.stringify(summary)}`);
+  }
+  console.log(`✅ SQLite Aggregation Result: Billed Rate = $${summary[0].avg_billed_rate}, Total Units = ${summary[0].total_units}`);
 
-  // 2. Test Vector DB Contract Store
-  console.log('\n[2/5] Testing Vector Database Ingestion...');
-  clearVectorStore();
+  // 2. Test Real Pinecone Hybrid Vector Store
+  console.log('\n[2/5] Testing Pinecone Hybrid Vector Store...');
+  await initVectorStore();
+  await clearVectorStore();
   const contractText = `
-    AGREEMENT BETWEEN GLOBAL ENTERPRISE AND ACME CLOUD CORP.
-    Clause 4.2 Rate Schedule: Acme Cloud Corp agrees to provide Cloud Compute Node services at a fixed agreed unit rate of $50.00 per unit hour for 2026.
+    AGREEMENT BETWEEN GLOBAL ENTERPRISE AND ACME CLOUD CORP (MSA-2026-ACME).
+
+    4.1 Cloud Compute Node Services:
+    Acme Cloud Corp agrees to provide Cloud Compute Node Hours at a fixed agreed unit rate of $50.00 per unit hour for 2026.
+
+    4.2 Multi-Region Object Storage:
+    Agreed unit rate for Object Storage is $0.10 per GB / month.
   `;
-  await ingestRawText('Acme_Contract.pdf', contractText, { vendorName: 'Acme Cloud Corp' });
-  const vectorResults = queryVectorStore('agreed rate per unit for Acme Cloud Corp', 3, 'Acme Cloud Corp');
-  console.log(`✅ Vector DB Similarity Search returned ${vectorResults.length} matches!`);
+  await ingestRawText('Acme_Contract.pdf', contractText, { vendorName: 'Acme Cloud Corp', contractId: 'MSA-2026-ACME' });
+
+  const contractsMeta = await getContractMetadataList();
+  console.log(`✅ Persisted ${contractsMeta.length} contract metadata record(s) in SQLite.`);
+
+  const vectorResults = await queryVectorStore('agreed rate per unit for Acme Cloud Corp Cloud Compute Node Hours', 3, 'Acme Cloud Corp');
+  console.log(`✅ Pinecone Hybrid Search returned ${vectorResults.length} matches!`);
   console.log(`   Matched Clause Snippet: "${vectorResults[0].text.trim()}"`);
 
-  // 3. Test MongoDB Compliance Logger
-  console.log('\n[3/5] Testing MongoDB Compliance Logger...');
+  const lexicalResults = await queryVectorStore('MSA-2026-ACME Clause 4.2 Object Storage $0.10', 3, 'Acme Cloud Corp');
+  console.log(`✅ Hybrid Exact/Lexical Match Snippet: "${lexicalResults[0].text.trim()}"`);
+
+  // 3. Test Real MongoDB Atlas Compliance Logger
+  console.log('\n[3/5] Testing MongoDB Atlas Compliance Logger...');
   await initMongo();
   const logEntry = await logAuditFinding({
     vendorName: 'Acme Cloud Corp',
@@ -50,19 +78,19 @@ async function runTests() {
     riskScore: 'HIGH',
     summaryText: 'Test audit finding.'
   });
-  console.log(`✅ MongoDB Logger saved entry with ID: ${logEntry.auditId}`);
+  console.log(`✅ MongoDB Atlas Logger saved entry with ID: ${logEntry.auditId}`);
   const logs = await getComplianceLogs();
-  console.log(`✅ Retrieved ${logs.length} compliance logs from MongoDB logger.`);
+  console.log(`✅ Retrieved ${logs.length} compliance logs from MongoDB Atlas.`);
 
-  // 4. Test Smart Audit Agent End-to-End Execution
+  // 4. Test Smart Audit Agent End-to-End Execution (Real Pinecone + Real Gemini + Real MongoDB)
   console.log('\n[4/5] Testing Smart Audit Agent End-to-End Flow...');
-  const prompt = "Did Vendor Acme Cloud Corp overcharge us in Q3 based on our agreed contract terms?";
+  const prompt = 'Did Vendor Acme Cloud Corp overcharge us in Q3 based on our agreed contract terms?';
   const agentResult = await runSmartAuditAgent(prompt);
-  
+
   console.log('----------------------------------------------------');
   console.log('AUDIT RESULT VERIFICATION:');
-  console.log('Step A (Vector Agreed Rate):', agentResult.stepA.agreedRate);
-  console.log('Step B (SQL Billed Rate):', agentResult.stepB.actualBilledRate);
+  console.log('Step A (Hybrid RAG Agreed Rate):', agentResult.stepA.agreedRate);
+  console.log('Step B (SQLite Billed Rate):', agentResult.stepB.actualBilledRate);
   console.log('Step C (Overcharge Amount):', agentResult.stepC.overchargePerUnit);
   console.log('Step C (Financial Impact):', `$${agentResult.stepC.financialImpact}`);
   console.log('Step C (Is Violation):', agentResult.stepC.isViolation);
@@ -76,9 +104,10 @@ async function runTests() {
   }
 
   console.log('\n[5/5] Test Suite Completed Successfully!');
+  process.exit(0);
 }
 
 runTests().catch(err => {
-  console.error('Test Suite Failed:', err);
+  console.error('Test Suite Failed:', err.message || err);
   process.exit(1);
 });
